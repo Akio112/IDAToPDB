@@ -473,10 +473,23 @@ class TypeTable(object):
             raise UnsupportedTypeError("%s: cannot read UDT details" % where)
         bit_cell = None
         unnamed_count = 0
-        for member in details:
+        for member_index, member in enumerate(details):
             if getattr(member, "is_gap", lambda: False)():
                 continue
             offset = int(member.offset)
+            # The current PDB contract cannot represent zero-sized arrays.
+            # Keep the fixed layout of a structure with a flexible tail rather
+            # than degrading the entire UDT (and every pointer to it).
+            if (tif.is_struct() and member.type.is_array()
+                    and int(member.type.get_array_nelems()) == 0
+                    and offset == size * 8
+                    and member_index == len(details) - 1):
+                self.diagnostics.append({
+                    "where": "%s: member %s" % (where, member.name),
+                    "ida_type": _type_str(member.type),
+                    "reason": "flexible array member omitted; fixed structure layout preserved",
+                })
+                continue
             if any(getattr(member, flag, lambda: False)() for flag in
                    ("is_baseclass", "is_virtbase", "is_method")):
                 raise UnsupportedTypeError("%s: unsupported C++ member layout" % where)
